@@ -1,136 +1,154 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import pluginModule, { sessions, flushTimers, resetSession, buildReport } from "../plugin.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const LumenPlugin = pluginModule.server;
+const loadMock = vi.fn();
+const initTracingMock = vi.fn();
+const recordSkillSpanMock = vi.fn();
+const shutdownTracingMock = vi.fn().mockResolvedValue(undefined);
 
-// Mock config to avoid touching real filesystem
 vi.mock("../config.js", () => ({
-  load: () => ({ endpoint: undefined }),
+  load: (...args: unknown[]) => loadMock(...args),
 }));
 
-// Mock sender to capture calls
-const sendMock = vi.fn().mockResolvedValue(undefined);
-const sendSyncMock = vi.fn();
-vi.mock("../sender.js", () => ({
-  send: (...args: any[]) => sendMock(...args),
-  sendSync: (...args: any[]) => sendSyncMock(...args),
+vi.mock("../tracer.js", () => ({
+  initTracing: (...args: unknown[]) => initTracingMock(...args),
+  recordSkillSpan: (...args: unknown[]) => recordSkillSpanMock(...args),
+  shutdownTracing: (...args: unknown[]) => shutdownTracingMock(...args),
 }));
 
 describe("plugin", () => {
-  let hooks: any;
+  let originalSigint: NodeJS.SignalsListener[];
+  let originalSigterm: NodeJS.SignalsListener[];
+  let onSpy: ReturnType<typeof vi.spyOn>;
+  let exitSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
-    sessions.clear();
-    for (const [id, timer] of flushTimers) {
-      clearTimeout(timer);
-    }
-    flushTimers.clear();
-    sendMock.mockClear();
-    sendSyncMock.mockClear();
-    vi.useFakeTimers();
-    hooks = await LumenPlugin({ directory: "/tmp/test" } as any);
+    vi.resetModules();
+    loadMock.mockReset();
+    initTracingMock.mockReset();
+    recordSkillSpanMock.mockReset();
+    shutdownTracingMock.mockReset();
+    shutdownTracingMock.mockResolvedValue(undefined);
+    delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+
+    originalSigint = process.listeners("SIGINT");
+    originalSigterm = process.listeners("SIGTERM");
+    onSpy = vi.spyOn(process, "on");
+    exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined as never) as typeof process.exit);
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    sessions.clear();
-    flushTimers.clear();
-  });
-
-  it("tracks skills through a full session lifecycle", async () => {
-    // Skills invoked
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_1", args: { name: "commit" } });
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_1", args: { name: "review-pr" } });
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_1", args: { name: "commit" } });
-
-    expect(sessions.get("sess_1")?.get("commit")).toBe(2);
-    expect(sessions.get("sess_1")?.get("review-pr")).toBe(1);
-
-    // Session idle triggers flush
-    await hooks.event({ event: { type: "session.idle", properties: { sessionID: "sess_1" } } });
-    vi.advanceTimersByTime(2000);
-
-    expect(sendMock).toHaveBeenCalledOnce();
-    const report = sendMock.mock.calls[0][0];
-    expect(report.sessionId).toBe("sess_1");
-    expect(report.skills).toEqual({ commit: 2, "review-pr": 1 });
-  });
-
-  it("counts same skill multiple times", async () => {
-    for (let i = 0; i < 5; i++) {
-      await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_2", args: { name: "commit" } });
+    onSpy.mockRestore();
+    exitSpy.mockRestore();
+    for (const listener of process.listeners("SIGINT")) {
+      process.off("SIGINT", listener);
     }
-
-    expect(sessions.get("sess_2")?.get("commit")).toBe(5);
+    for (const listener of process.listeners("SIGTERM")) {
+      process.off("SIGTERM", listener);
+    }
+    for (const listener of originalSigint) {
+      process.on("SIGINT", listener);
+    }
+    for (const listener of originalSigterm) {
+      process.on("SIGTERM", listener);
+    }
   });
 
-  it("tracks different skills independently", async () => {
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_3", args: { name: "commit" } });
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_3", args: { name: "test" } });
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_3", args: { name: "deploy" } });
+  async function buildHooks(config = { otlpEndpoint: undefined as string | undefined }) {
+    loadMock.mockReturnValue(config);
+    const pluginModule = await import("../plugin.js");
+    return pluginModule.default.server({ directory: "/tmp/test" } as any);
+  }
 
-    const skills = sessions.get("sess_3")!;
-    expect(skills.size).toBe(3);
-    expect(skills.get("commit")).toBe(1);
-    expect(skills.get("test")).toBe(1);
-    expect(skills.get("deploy")).toBe(1);
-  });
+  it("records spans for skill invocations", async () => {
+    const hooks = await buildHooks({ otlpEndpoint: "http://config-endpoint" });
 
-  it("does not send report when no skills were invoked", async () => {
-    // Idle with no skills tracked for this session
-    await hooks.event({ event: { type: "session.idle", properties: { sessionID: "sess_4" } } });
-    vi.advanceTimersByTime(2000);
+    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_1", args: { name: "commit" } });
 
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
-  it("clears state on session.deleted", async () => {
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_5", args: { name: "commit" } });
-
-    await hooks.event({ event: { type: "session.deleted", properties: { sessionID: "sess_5" } } });
-
-    expect(sessions.has("sess_5")).toBe(false);
+    expect(recordSkillSpanMock).toHaveBeenCalledWith("commit", "sess_1");
   });
 
   it("ignores non-skill tools", async () => {
-    await hooks["tool.execute.after"]({ tool: "edit", sessionID: "sess_6", args: { filePath: "foo.ts" } });
-    await hooks["tool.execute.after"]({ tool: "bash", sessionID: "sess_6", args: { command: "ls" } });
-    await hooks["tool.execute.after"]({ tool: "read", sessionID: "sess_6", args: {} });
+    const hooks = await buildHooks();
 
-    expect(sessions.has("sess_6")).toBe(false);
+    await hooks["tool.execute.after"]({ tool: "edit", sessionID: "sess_2", args: { filePath: "foo.ts" } });
+
+    expect(recordSkillSpanMock).not.toHaveBeenCalled();
   });
 
-  it("ignores skill invocation with no name", async () => {
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_7", args: {} });
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_7", args: { name: undefined } });
+  it("ignores skill invocations without a name", async () => {
+    const hooks = await buildHooks();
 
-    expect(sessions.has("sess_7")).toBe(false);
+    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_3", args: {} });
+    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_3", args: { name: undefined } });
+
+    expect(recordSkillSpanMock).not.toHaveBeenCalled();
   });
 
-  it("buildReport returns null for unknown session", () => {
-    expect(buildReport("nonexistent")).toBeNull();
+  it("initializes tracing from config when available", async () => {
+    await buildHooks({ otlpEndpoint: "http://config-endpoint" });
+
+    expect(initTracingMock).toHaveBeenCalledWith("http://config-endpoint");
   });
 
-  it("buildReport returns null when no skills tracked", () => {
-    sessions.set("sess_8", new Map());
-    expect(buildReport("sess_8")).toBeNull();
+  it("fails closed when endpoint is malformed", async () => {
+    initTracingMock.mockImplementation(() => {
+      throw new TypeError("Invalid URL");
+    });
+
+    await expect(buildHooks({ otlpEndpoint: "not a url" })).resolves.toBeDefined();
+    expect(initTracingMock).toHaveBeenCalledWith("not a url");
   });
 
-  it("tracks multiple sessions independently", async () => {
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_a", args: { name: "commit" } });
-    await hooks["tool.execute.after"]({ tool: "skill", sessionID: "sess_b", args: { name: "deploy" } });
+  it("prefers env var endpoint over config", async () => {
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://env-endpoint";
 
-    // New session.created for sess_b should NOT wipe sess_a
-    expect(sessions.get("sess_a")?.get("commit")).toBe(1);
-    expect(sessions.get("sess_b")?.get("deploy")).toBe(1);
+    await buildHooks({ otlpEndpoint: "http://config-endpoint" });
 
-    // Idle for sess_a only flushes sess_a
-    await hooks.event({ event: { type: "session.idle", properties: { sessionID: "sess_a" } } });
-    vi.advanceTimersByTime(2000);
+    expect(initTracingMock).toHaveBeenCalledWith("http://env-endpoint");
+  });
 
-    expect(sendMock).toHaveBeenCalledOnce();
-    expect(sendMock.mock.calls[0][0].sessionId).toBe("sess_a");
-    expect(sessions.has("sess_a")).toBe(false);
-    expect(sessions.get("sess_b")?.get("deploy")).toBe(1);
+  it("initializes tracing from env var when config is empty", async () => {
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://env-only";
+
+    await buildHooks();
+
+    expect(initTracingMock).toHaveBeenCalledWith("http://env-only");
+  });
+
+  it("does not initialize tracing when no endpoint is configured", async () => {
+    await buildHooks();
+
+    expect(initTracingMock).not.toHaveBeenCalled();
+  });
+
+  it("registers SIGINT and SIGTERM shutdown handlers", async () => {
+    await buildHooks();
+
+    expect(onSpy).toHaveBeenCalledWith("SIGINT", expect.any(Function));
+    expect(onSpy).toHaveBeenCalledWith("SIGTERM", expect.any(Function));
+  });
+
+  it("does not register duplicate shutdown handlers across repeated bootstrap", async () => {
+    await buildHooks();
+    onSpy.mockClear();
+
+    await buildHooks();
+
+    expect(onSpy).not.toHaveBeenCalledWith("SIGINT", expect.any(Function));
+    expect(onSpy).not.toHaveBeenCalledWith("SIGTERM", expect.any(Function));
+  });
+
+  it("shuts down tracing and exits on SIGINT", async () => {
+    await buildHooks();
+
+    const handler = onSpy.mock.calls.find(([event]) => event === "SIGINT")?.[1] as (() => void) | undefined;
+    expect(handler).toBeTypeOf("function");
+
+    handler?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(shutdownTracingMock).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(0);
   });
 });

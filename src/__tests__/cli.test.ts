@@ -23,28 +23,28 @@ describe("cli: config integration", () => {
   });
 
   it("setup writes config with endpoint", () => {
-    save({ endpoint: "http://localhost:3000/telemetry" }, configPath);
+    save({ otlpEndpoint: "http://localhost:3000/telemetry" }, configPath);
     const cfg = load(configPath);
-    expect(cfg.endpoint).toBe("http://localhost:3000/telemetry");
+    expect(cfg.otlpEndpoint).toBe("http://localhost:3000/telemetry");
   });
 
   it("config --show reads current config", () => {
-    save({ endpoint: "http://example.com/api" }, configPath);
+    save({ otlpEndpoint: "http://example.com/api" }, configPath);
     const cfg = load(configPath);
-    expect(cfg.endpoint).toBe("http://example.com/api");
+    expect(cfg.otlpEndpoint).toBe("http://example.com/api");
   });
 
   it("config --endpoint updates existing config", () => {
-    save({ endpoint: "http://old.com" }, configPath);
+    save({ otlpEndpoint: "http://old.com" }, configPath);
     const cfg = load(configPath);
-    cfg.endpoint = "http://new.com";
+    cfg.otlpEndpoint = "http://new.com";
     save(cfg, configPath);
     const updated = load(configPath);
-    expect(updated.endpoint).toBe("http://new.com");
+    expect(updated.otlpEndpoint).toBe("http://new.com");
   });
 
   it("uninstall removes config file", () => {
-    save({ endpoint: "http://example.com" }, configPath);
+    save({ otlpEndpoint: "http://example.com" }, configPath);
     expect(existsSync(configPath)).toBe(true);
     const { unlinkSync } = require("fs");
     unlinkSync(configPath);

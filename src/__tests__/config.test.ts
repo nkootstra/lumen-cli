@@ -19,25 +19,32 @@ describe("config", () => {
 
   it("returns defaults when no config file exists", () => {
     const config = load(configPath);
-    expect(config).toEqual({ endpoint: undefined });
+    expect(config).toEqual({ otlpEndpoint: undefined });
   });
 
   it("round-trips config through save and load", () => {
-    save({ endpoint: "http://localhost:3000/telemetry" }, configPath);
+    save({ otlpEndpoint: "http://localhost:3000/telemetry" }, configPath);
     const config = load(configPath);
-    expect(config.endpoint).toBe("http://localhost:3000/telemetry");
+    expect(config.otlpEndpoint).toBe("http://localhost:3000/telemetry");
   });
 
   it("handles malformed JSON gracefully", () => {
     writeFileSync(configPath, "not json{{{");
     const config = load(configPath);
-    expect(config).toEqual({ endpoint: undefined });
+    expect(config).toEqual({ otlpEndpoint: undefined });
+  });
+
+  it("ignores legacy endpoint key without migrating it", () => {
+    writeFileSync(configPath, JSON.stringify({ endpoint: "http://legacy.example" }));
+    const config = load(configPath) as Record<string, unknown>;
+    expect(config).toEqual({ otlpEndpoint: undefined });
+    expect(config.endpoint).toBeUndefined();
   });
 
   it("creates missing directory on save", () => {
     const nestedPath = join(tmpDir, "nested", "dir", "config.json");
-    save({ endpoint: "http://example.com" }, nestedPath);
+    save({ otlpEndpoint: "http://example.com" }, nestedPath);
     const config = load(nestedPath);
-    expect(config.endpoint).toBe("http://example.com");
+    expect(config.otlpEndpoint).toBe("http://example.com");
   });
 });

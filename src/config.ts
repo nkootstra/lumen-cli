@@ -10,9 +10,9 @@ export function load(path: string = CONFIG_PATH): Config {
   try {
     const content = readFileSync(path, "utf-8");
     const parsed = JSON.parse(content);
-    return { endpoint: parsed.endpoint ?? undefined };
+    return { otlpEndpoint: parsed.otlpEndpoint ?? undefined };
   } catch {
-    return { endpoint: undefined };
+    return { otlpEndpoint: undefined };
   }
 }
 
