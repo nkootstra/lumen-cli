@@ -2,7 +2,6 @@
   "name": "lumen-cli",
   "version": "0.1.0",
   "description": "OpenCode skill tracking plugin with minimal CLI",
-  "type": "module",
   "main": "dist/plugin.js",
   "bin": {
     "lumen-cli": "dist/cli.js"
@@ -14,6 +13,11 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.214.0",
+    "@opentelemetry/resources": "^2.6.1",
+    "@opentelemetry/sdk-trace-node": "^2.6.1",
+    "@opentelemetry/semantic-conventions": "^1.40.0",
     "@opencode-ai/plugin": "^1.4.0",
     "@types/node": "^25.5.2",
     "tsup": "^8.0.0",

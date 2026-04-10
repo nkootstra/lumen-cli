@@ -1,8 +1,8 @@
 # lumen-cli
 
-A concise proof-of-concept showing how an OpenCode plugin can gather information about a coding session and send it to an external endpoint.
+A concise proof-of-concept showing how an OpenCode plugin can emit OpenTelemetry traces for skill usage.
 
-This POC tracks which skills (slash commands like `/commit`, `/pr-review`) are activated during a session and sends a summary when the session goes idle.
+Each skill invocation (slash commands like `/commit`, `/pr-review`, `/ce:plan`) becomes an OTLP trace span sent directly to a Tempo-compatible endpoint.
 
 ## Setup
 
@@ -11,36 +11,62 @@ git clone git@github.com:nkootstra/lumen-cli.git
 cd lumen-cli
 npm install
 npm run build
-node dist/cli.js setup --endpoint <your-url>
+node dist/cli.js setup --endpoint http://localhost:4318
 ```
 
 Restart OpenCode after setup. The plugin loads automatically.
 
-## What it sends
+## Configuration
 
-When a session goes idle after skills were used, it POSTs:
-
-```json
-{
-  "sessionId": "ses_abc123",
-  "skills": { "commit": 2, "pr-review": 1 },
-  "timestamp": "2026-04-09T00:30:00Z"
-}
-```
-
-If the endpoint is unreachable, data is saved to `~/.local/share/lumen-cli/fallback.jsonl`.
-
-## CLI
+The CLI stores the OTLP endpoint in `~/.config/lumen-cli/config.json` as `otlpEndpoint`.
 
 ```sh
-node dist/cli.js config --show        # show endpoint
-node dist/cli.js config --endpoint X  # change endpoint
-node dist/cli.js uninstall            # remove plugin + config
+node dist/cli.js config --show                     # show current OTLP endpoint
+node dist/cli.js config --endpoint http://host:4318
+node dist/cli.js uninstall                         # remove plugin + config
 ```
+
+`OTEL_EXPORTER_OTLP_ENDPOINT`, when set, overrides the configured `otlpEndpoint` value.
+
+If you already had an older config file with the legacy `endpoint` key, rerun `node dist/cli.js config --endpoint http://host:4318` once to migrate to `otlpEndpoint`.
+
+## What it sends
+
+Each skill invocation emits one OTLP trace span with:
+
+- Span name: `skill: <name>`
+- `service.name = lumen-cli`
+- `skill.name = <name>`
+- `session.id = <session id>`
+
+Spans are emitted immediately on `tool.execute.after` for the `skill` tool. There is no session summary payload and no JSONL fallback.
+
+## Local Development Stack
+
+You can run Grafana + Tempo locally to verify traces end-to-end:
+
+```sh
+docker compose -f docker/compose.yml up -d
+node dist/cli.js config --endpoint http://localhost:4318
+```
+
+Then open:
+
+- Grafana: `http://localhost:3000`
+- Tempo datasource: already provisioned
+
+In Grafana Explore, query for `service.name = lumen-cli` after invoking a few OpenCode skills.
+
+### Included files
+
+- `docker/compose.yml` - local Grafana + Tempo stack
+- `docker/tempo.yaml` - Tempo config with OTLP/HTTP receiver
+- `docker/grafana/provisioning/datasources/tempo.yaml` - auto-provisioned Tempo datasource
 
 ## Development
 
 ```sh
-npm test          # run tests
-npm run build     # build to dist/
+npm test
+npm run typecheck
+npm run build
 ```

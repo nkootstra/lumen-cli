@@ -1,21 +1,20 @@
 #!/usr/bin/env node
 
 import { cpSync, mkdirSync, rmSync, existsSync } from "fs";
-import { join, dirname } from "path";
+import { join } from "path";
 import { homedir } from "os";
-import { fileURLToPath } from "url";
 import { load, save, remove, CONFIG_PATH } from "./config.js";
 
 const OPENCODE_PLUGINS_DIR = join(homedir(), ".config", "opencode", "plugins");
 const PLUGIN_FILE = join(OPENCODE_PLUGINS_DIR, "lumen-cli.js");
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const moduleDir = __dirname;
 
 function setup(endpoint: string): void {
-  save({ endpoint });
+  save({ otlpEndpoint: endpoint });
   mkdirSync(OPENCODE_PLUGINS_DIR, { recursive: true });
 
-  const pluginSrc = join(__dirname, "plugin.js");
+  const pluginSrc = join(moduleDir, "plugin.js");
   if (existsSync(pluginSrc)) {
     cpSync(pluginSrc, PLUGIN_FILE);
   }
@@ -28,10 +27,10 @@ function setup(endpoint: string): void {
 function config(args: string[]): void {
   if (args.includes("--show") || args.length === 0) {
     const cfg = load();
-    if (cfg.endpoint) {
-      console.log(`endpoint: ${cfg.endpoint}`);
+    if (cfg.otlpEndpoint) {
+      console.log(`otlpEndpoint: ${cfg.otlpEndpoint}`);
     } else {
-      console.log("No endpoint configured. Run: lumen-cli setup --endpoint <URL>");
+      console.log("No OTLP endpoint configured. Run: lumen-cli setup --endpoint <URL>");
     }
     return;
   }
@@ -39,9 +38,9 @@ function config(args: string[]): void {
   const endpointIdx = args.indexOf("--endpoint");
   if (endpointIdx !== -1 && args[endpointIdx + 1]) {
     const cfg = load();
-    cfg.endpoint = args[endpointIdx + 1];
+    cfg.otlpEndpoint = args[endpointIdx + 1];
     save(cfg);
-    console.log(`Endpoint updated to ${cfg.endpoint}`);
+    console.log(`OTLP endpoint updated to ${cfg.otlpEndpoint}`);
     return;
   }
 
@@ -62,9 +61,9 @@ function printUsage(): void {
 Usage: lumen-cli <command> [options]
 
 Commands:
-  setup --endpoint <URL>     Install plugin and configure endpoint
+  setup --endpoint <URL>     Install plugin and configure OTLP endpoint
   config [--show]            Show current configuration
-  config --endpoint <URL>    Update endpoint
+  config --endpoint <URL>    Update OTLP endpoint
   uninstall                  Remove plugin and configuration`);
 }
 
