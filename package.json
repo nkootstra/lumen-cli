@@ -25,6 +25,7 @@
     "vitest": "^3.0.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "dist/copilot-hook.sh"
   ]
 }
