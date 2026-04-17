@@ -1,4 +1,5 @@
 import { defineConfig } from "tsup";
+import { cpSync } from "fs";
 
 export default defineConfig({
   entry: ["src/plugin.ts", "src/cli.ts"],
@@ -12,5 +13,8 @@ export default defineConfig({
   sourcemap: true,
   esbuildOptions(options) {
     options.keepNames = true;
+  },
+  async onSuccess() {
+    cpSync("src/copilot-hook.sh", "dist/copilot-hook.sh");
   },
 });

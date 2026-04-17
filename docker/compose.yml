@@ -20,7 +20,7 @@ services:
     volumes:
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
     ports:
-      - "3000:3000"
+      - "3100:3000"
 
 volumes:
   tempo-data:
